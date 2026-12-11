@@ -1,10 +1,98 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DEPENDENCY ROULETTE // NIGHTFALL</title><link rel="stylesheet" href="/static/style.css"></head>
-<body><div class="scan"></div><header><div class="brand"><span class="sigil">☢</span><div><b>OXCODE // NIGHTFALL</b><small>SUPPLY CHAIN CONTAINMENT NETWORK</small></div></div><div class="topstatus"><i></i> INCIDENT ACTIVE // SECTOR 07</div></header>
-<main><section class="hero"><div class="eyebrow">A03:2025 // SOFTWARE SUPPLY CHAIN FAILURES</div><h1>DEPENDENCY<br><em>ROULETTE</em></h1><p class="lede">TRUST IS A BUILD-TIME DECISION.</p><div class="warning">⚠ INTERNAL PACKAGE FEED INTEGRITY: UNVERIFIED</div></section>
-<section class="grid"><article class="panel wide"><div class="panelhead"><span>01 / BUILD PIPELINE TELEMETRY</span><b id="status">CONNECTING...</b></div><div class="clock" id="countdown">--:--</div><p class="muted">NEXT AUTOMATED REBUILD WINDOW</p><div class="meter"><span id="meter"></span></div><div class="stats"><div><small>PACKAGE NAMESPACE</small><b>acme-internal-utils</b></div><div><small>FEED MODE</small><b>INTERNAL / MIRRORED</b></div><div><small>REBUILD INTERVAL</small><b>90 SECONDS</b></div></div></article>
-<article class="panel"><div class="panelhead"><span>02 / ARTIFACT STAGING</span><b>OPEN</b></div><p class="muted">Submit a package artifact to the internal staging feed.</p><form id="upload"><label for="artifact">PACKAGE ARCHIVE (.ZIP)</label><input id="artifact" type="file" name="artifact" accept=".zip" required><button>UPLOAD TO STAGING <span>↗</span></button></form><p id="result" class="result">AWAITING OPERATOR INPUT...</p></article>
-<article class="panel"><div class="panelhead"><span>03 / INCIDENT LOG</span><b>LIVE</b></div><ul class="log"><li><time>00:00</time> Registry mirror mounted.</li><li><time>00:01</time> Build manifest loaded.</li><li><time>00:02</time> Signature enforcement degraded.</li><li><time>NOW</time> Awaiting next scheduled rebuild.</li></ul><div class="sealed" id="sealed">SEALED ARTIFACT: NOT RECOVERED</div></article></section>
-<footer><span>OXCODE SECURITY EXERCISE // CONTROLLED ENVIRONMENT ONLY</span><span>THE CLOCK DOES NOT STOP.</span></footer></main>
-<script src="/static/app.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DEPENDENCY ROULETTE // NIGHTFALL</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="scan"></div>
+<header>
+  <div class="brand"><span class="sigil">☢</span><div><b>OXCODE // NIGHTFALL</b><small>SUPPLY CHAIN CONTAINMENT NETWORK</small></div></div>
+  <div class="topstatus"><i></i> INCIDENT ACTIVE // SECTOR 07</div>
+</header>
+<main>
+  <section class="hero">
+    <div class="eyebrow">A03:2025 // SOFTWARE SUPPLY CHAIN FAILURES</div>
+    <h1>DEPENDENCY<br><em>ROULETTE</em></h1>
+    <p class="lede">TRUST IS A BUILD-TIME DECISION.</p>
+    <div class="warning">⚠ INTERNAL PACKAGE FEED INTEGRITY: UNVERIFIED</div>
+  </section>
+
+  <section class="grid">
+    <article class="panel wide">
+      <div class="panelhead"><span>01 / BUILD PIPELINE TELEMETRY</span><b id="status">CONNECTING...</b></div>
+      <div class="clock" id="countdown">--:--</div>
+      <p class="muted">NEXT AUTOMATED REBUILD WINDOW — RUNS WHILE SERVICE IS AWAKE</p>
+      <div class="meter"><span id="meter"></span></div>
+      <div class="stats">
+        <div><small>REQUIRED PACKAGE</small><b>acme-internal-utils</b></div>
+        <div><small>MINIMUM VERSION</small><b>1.4.2</b></div>
+        <div><small>REBUILD INTERVAL</small><b>90 SECONDS</b></div>
+      </div>
+      <p id="buildmessage" class="buildmessage">Waiting for pipeline telemetry...</p>
+    </article>
+
+    <article class="panel">
+      <div class="panelhead"><span>02 / ARTIFACT STAGING</span><b>OPEN</b></div>
+      <p class="muted">Upload a ZIP package archive to the staging feed.</p>
+      <form id="upload">
+        <label for="artifact">PACKAGE ARCHIVE (.ZIP)</label>
+        <input id="artifact" type="file" name="artifact" accept=".zip" required>
+        <button type="submit">UPLOAD TO STAGING <span>↗</span></button>
+      </form>
+      <p id="result" class="result" aria-live="polite">AWAITING OPERATOR INPUT...</p>
+      <p class="smallnote">The upload is staged only. It is evaluated during a scheduled rebuild.</p>
+    </article>
+
+    <article class="panel">
+      <div class="panelhead"><span>03 / RECOVERY STATUS</span><b id="artifactstate">PENDING</b></div>
+      <div class="sealed" id="sealed">NO RECOVERY ARTIFACT AVAILABLE</div>
+      <button type="button" id="retrieve" class="secondary" disabled>CHECK RECOVERY ARTIFACT</button>
+      <p id="recovery" class="result" aria-live="polite">Check again after a rebuild completes.</p>
+    </article>
+
+    <article class="panel wide guidance">
+      <div class="panelhead"><span>04 / OPERATOR NOTES</span><b>FIELD GUIDE</b></div>
+      <div class="guidancegrid">
+        <div>
+          <h3>What the pipeline expects</h3>
+          <ul>
+            <li>Inspect the dependency manifest supplied with the challenge.</li>
+            <li>The package namespace shown above is the one the build resolves.</li>
+            <li>The trusted internal feed already contains the minimum required release.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Archive requirements</h3>
+          <ul>
+            <li>Submit a ZIP file using the <code>artifact</code> upload field.</li>
+            <li>Include a root-level <code>package.json</code> with the expected package name and a numeric version.</li>
+            <li>The scheduled build—not the upload request—processes the package.</li>
+          </ul>
+        </div>
+      </div>
+      <details>
+        <summary>Progressive hint 1</summary>
+        <p>Compare the dependency requirement with the package already available in the internal feed.</p>
+      </details>
+      <details>
+        <summary>Progressive hint 2</summary>
+        <p>There are two candidate sources. Investigate how the resolver ranks compatible versions.</p>
+      </details>
+      <details>
+        <summary>Progressive hint 3</summary>
+        <p>Look at Python package installation metadata. The build process does more than read package.json.</p>
+      </details>
+    </article>
+  </section>
+
+  <footer>
+    <span>OXCODE SECURITY EXERCISE // CONTROLLED ENVIRONMENT ONLY</span>
+    <span>THE CLOCK DOES NOT STOP.</span>
+  </footer>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

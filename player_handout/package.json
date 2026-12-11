@@ -1,6 +1,0 @@
-{
-  "name": "nightfall-build-pipeline",
-  "version": "1.0.0",
-  "private": true,
-  "description": "Auxiliary application metadata; Python dependencies are declared in requirements.txt"
-}

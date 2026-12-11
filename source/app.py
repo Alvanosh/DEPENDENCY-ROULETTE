@@ -1,44 +1,68 @@
+#!/usr/bin/env python3
+"""NIGHTFALL public challenge service.
 
+The upload endpoint only stages ZIPs. The private scheduled worker performs
+package resolution and installation. Never expose worker stdout/stderr because
+an uploaded package is untrusted code.
+"""
+import io
 import json
+import logging
 import os
+import re
 import subprocess
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 
-app = Flask(
-    __name__,
-    template_folder="app/templates",
-    static_folder="app/static"
-)
-
+app = Flask(__name__, template_folder="app/templates", static_folder="app/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
 
-ROULETTE_ROOT = Path(os.environ.get("ROULETTE_ROOT", "/tmp/roulette"))
-REGISTRY_DIR = Path(
-    os.environ.get("REGISTRY_DIR", str(ROULETTE_ROOT / "registry"))
-)
-LOOT_PATH = Path(
-    os.environ.get("LOOT_PATH", str(ROULETTE_ROOT / "loot.json"))
-)
-
-REBUILD_INTERVAL = int(os.environ.get("REBUILD_INTERVAL", "90"))
+ROOT = Path(os.environ.get("ROULETTE_ROOT", "/tmp/roulette"))
+REGISTRY_DIR = Path(os.environ.get("REGISTRY_DIR", str(ROOT / "registry")))
+LOOT_PATH = Path(os.environ.get("LOOT_PATH", str(ROOT / "loot.json")))
+STATE_PATH = ROOT / "rebuild-state.json"
+REBUILD_INTERVAL = max(30, int(os.environ.get("REBUILD_INTERVAL", "90")))
 UPLOAD_PACKAGE = "acme-internal-utils"
+MAX_UNPACKED_BYTES = 5 * 1024 * 1024
+MAX_ARCHIVE_FILES = 50
 
-ROULETTE_ROOT.mkdir(parents=True, exist_ok=True)
+ROOT.mkdir(parents=True, exist_ok=True)
 REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
 
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(message)s"
+)
+log = logging.getLogger("nightfall")
+
+START_TIME = time.time()
+STATE_LOCK = threading.Lock()
 STATE = {
     "last_rebuild": None,
     "last_status": "WAITING FOR NEXT REBUILD",
     "last_error": None,
-    "loot_received": False
+    "last_build_result": "No rebuild has run in this instance yet.",
 }
 
-START_TIME = time.time()
-scheduler_lock = threading.Lock()
+
+def _safe_worker_state():
+    """Read only non-sensitive metadata written by the private worker."""
+    try:
+        data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        return {
+            "source": data.get("source"),
+            "version": data.get("version"),
+            "returncode": data.get("returncode"),
+            "result": data.get("result"),
+            "error_type": data.get("error_type"),
+            "artifact_created": bool(data.get("artifact_created")),
+        }
+    except (OSError, ValueError, TypeError):
+        return {}
 
 
 @app.get("/")
@@ -48,197 +72,176 @@ def index():
 
 @app.get("/api/status")
 def status():
+    elapsed = int(time.time() - START_TIME)
+    next_rebuild = max(0, REBUILD_INTERVAL - (elapsed % REBUILD_INTERVAL))
+    with STATE_LOCK:
+        current = dict(STATE)
     return jsonify({
         "service": "NIGHTFALL BUILD PIPELINE",
         "package": UPLOAD_PACKAGE,
+        "minimum_version": "1.4.2",
         "rebuild_interval_seconds": REBUILD_INTERVAL,
-        "next_rebuild_in": max(
-            0,
-            REBUILD_INTERVAL
-            - int((time.time() - START_TIME) % REBUILD_INTERVAL)
-        ),
-        "last_rebuild": STATE["last_rebuild"],
-        "last_status": STATE["last_status"],
-        "last_error": STATE["last_error"],
-        "loot_received": LOOT_PATH.exists()
+        "next_rebuild_in": next_rebuild,
+        "instance_started_at": int(START_TIME),
+        "last_rebuild": current["last_rebuild"],
+        "last_status": current["last_status"],
+        "last_error": current["last_error"],
+        "last_build_result": current["last_build_result"],
+        "artifact_available": LOOT_PATH.is_file(),
     })
 
 
 @app.post("/registry/upload")
 def registry_upload():
     artifact = request.files.get("artifact")
-
-    if not artifact or not artifact.filename.endswith(".zip"):
-        return jsonify(
-            error="Upload a .zip package artifact using field 'artifact'."
-        ), 400
-
-    import io
-    import zipfile
+    if not artifact or not artifact.filename or not artifact.filename.lower().endswith(".zip"):
+        return jsonify(error="Choose a ZIP archive and submit it in the 'artifact' field."), 400
 
     raw = artifact.read()
+    if not raw:
+        return jsonify(error="The uploaded archive is empty."), 400
 
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            infos = archive.infolist()
+            if len(infos) > MAX_ARCHIVE_FILES:
+                return jsonify(error="Archive contains too many files."), 400
+            if sum(item.file_size for item in infos) > MAX_UNPACKED_BYTES:
+                return jsonify(error="Archive expands beyond the 5 MiB limit."), 400
+            if "package.json" not in archive.namelist():
+                return jsonify(error="A root-level package.json is required."), 400
             metadata = json.loads(archive.read("package.json"))
-    except Exception:
-        return jsonify(
-            error="Registry rejected malformed package archive."
-        ), 400
+    except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, json.JSONDecodeError, OSError):
+        return jsonify(error="Registry rejected the malformed ZIP or package.json."), 400
 
     if metadata.get("name") != UPLOAD_PACKAGE:
-        return jsonify(error="Package namespace mismatch."), 400
+        return jsonify(error=f"Package namespace mismatch. Expected {UPLOAD_PACKAGE}."), 400
 
-    version = str(metadata.get("version", "0.0.0"))
-
-    if not version.replace(".", "").isdigit():
-        return jsonify(error="Invalid version."), 400
+    version = str(metadata.get("version", ""))
+    if not re.fullmatch(r"\d+(?:\.\d+){1,3}", version):
+        return jsonify(error="Version must contain two to four numeric components, e.g. 1.4.3."), 400
 
     target = REGISTRY_DIR / f"{UPLOAD_PACKAGE}-{version}.zip"
-
     target.write_bytes(raw)
-
-    app.logger.info(
-        "Package staged: name=%s version=%s",
-        UPLOAD_PACKAGE,
-        version
-    )
+    log.info("Package staged: package=%s version=%s bytes=%s", UPLOAD_PACKAGE, version, len(raw))
 
     return jsonify(
-        message="Artifact accepted into staging feed.",
+        message="Package accepted into the staging feed. It will be considered during the next rebuild.",
         package=UPLOAD_PACKAGE,
         version=version,
-        note="The package will not execute until the next rebuild."
+        next_step="Watch the rebuild countdown, then check the artifact status."
     ), 202
 
 
 @app.get("/api/rebuild-result")
 def rebuild_result():
-    return jsonify({
-        "found": LOOT_PATH.exists(),
-        "message": (
-            "A sealed build artifact is available."
-            if LOOT_PATH.exists()
-            else "No artifact recovered yet."
-        )
-    })
+    found = LOOT_PATH.is_file()
+    return jsonify(
+        found=found,
+        message="A sealed artifact is available." if found else "No recovery artifact has been produced yet."
+    )
 
 
 @app.get("/api/rebuild-artifact")
 def rebuild_artifact():
-    if not LOOT_PATH.exists():
-        return jsonify(
-            error="No sealed artifact has been produced by a rebuild yet."
-        ), 404
-
+    if not LOOT_PATH.is_file():
+        return jsonify(error="No sealed artifact is available yet. Wait for the next rebuild and check again."), 404
     try:
-        proof = json.loads(LOOT_PATH.read_text()).get("proof", "")
-    except Exception:
-        app.logger.exception("Failed to read rebuild artifact")
-        return jsonify(error="Artifact is damaged."), 500
+        payload = json.loads(LOOT_PATH.read_text(encoding="utf-8"))
+        proof = payload.get("proof")
+        if not isinstance(proof, str) or not proof:
+            raise ValueError("missing proof")
+    except (OSError, ValueError, json.JSONDecodeError):
+        log.exception("Artifact could not be read")
+        return jsonify(error="The sealed artifact is damaged. Contact the challenge organizer."), 500
 
-    return jsonify(artifact=proof)
+    response = jsonify(artifact=proof)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def run_rebuild():
-    if not scheduler_lock.acquire(blocking=False):
-        app.logger.warning("Rebuild skipped: another rebuild is running")
-        return
-
+    """Run one scheduled build and retain safe, non-secret diagnostics."""
+    worker = "/opt/internal/rebuild.py"
     try:
-        app.logger.info("Starting scheduled rebuild")
-
         result = subprocess.run(
-            ["python3", "/opt/internal/rebuild.py"],
+            ["python3", worker],
             capture_output=True,
             text=True,
             timeout=35,
-            env=os.environ.copy()
+            env=os.environ.copy(),
         )
+        metadata = _safe_worker_state()
+        artifact_available = LOOT_PATH.is_file()
 
-        # Log worker output for deployment debugging.
-        if result.stdout:
-            app.logger.info(
-                "WORKER STDOUT:\n%s",
-                result.stdout[-4000:]
-            )
-
-        if result.stderr:
-            if result.returncode == 0:
-                app.logger.info(
-                    "WORKER STDERR:\n%s",
-                    result.stderr[-4000:]
-                )
-            else:
-                app.logger.error(
-                    "WORKER STDERR:\n%s",
-                    result.stderr[-4000:]
-                )
-
-        STATE["last_rebuild"] = int(time.time())
-
-        if result.returncode == 0:
-            STATE["last_status"] = "COMPLETED"
-            STATE["last_error"] = None
-
-            app.logger.info("Rebuild completed successfully")
+        if result.returncode == 0 and artifact_available:
+            build_result = "Build completed and a recovery artifact is available."
+            status_value = "COMPLETED"
+            error = None
+        elif result.returncode == 0:
+            build_result = "Package installation completed; no recovery artifact was produced."
+            status_value = "COMPLETED — NO ARTIFACT"
+            error = None
         else:
-            STATE["last_status"] = "FAILED"
-            STATE["last_error"] = (
-                f"rebuild worker exited with code {result.returncode}"
-            )
+            build_result = "The scheduled build failed. The organizer has diagnostic metadata."
+            status_value = "FAILED"
+            error = metadata.get("error_type") or "worker returned a non-zero exit code"
 
-            app.logger.error(
-                "Rebuild failed with exit code %s",
-                result.returncode
-            )
+        with STATE_LOCK:
+            STATE.update({
+                "last_rebuild": int(time.time()),
+                "last_status": status_value,
+                "last_error": error,
+                "last_build_result": build_result,
+            })
+
+        # Log package identity and result only. Never log package stdout/stderr.
+        log.info(
+            "Rebuild finished status=%s source=%s version=%s returncode=%s artifact=%s",
+            status_value,
+            metadata.get("source", "unknown"),
+            metadata.get("version", "unknown"),
+            result.returncode,
+            artifact_available,
+        )
 
     except subprocess.TimeoutExpired:
-        STATE["last_rebuild"] = int(time.time())
-        STATE["last_status"] = "FAILED"
-        STATE["last_error"] = "rebuild worker timed out"
-
-        app.logger.exception("Rebuild worker timed out")
-
+        with STATE_LOCK:
+            STATE.update({
+                "last_rebuild": int(time.time()),
+                "last_status": "FAILED",
+                "last_error": "worker_timeout",
+                "last_build_result": "The scheduled build exceeded its time limit.",
+            })
+        log.error("Rebuild failed: worker timeout")
     except Exception as exc:
-        STATE["last_rebuild"] = int(time.time())
-        STATE["last_status"] = "FAILED"
-        STATE["last_error"] = type(exc).__name__
+        with STATE_LOCK:
+            STATE.update({
+                "last_rebuild": int(time.time()),
+                "last_status": "FAILED",
+                "last_error": type(exc).__name__,
+                "last_build_result": "The scheduled build could not be completed.",
+            })
+        log.exception("Unexpected scheduler failure")
 
-        app.logger.exception("Unexpected scheduler failure")
 
-    finally:
-        STATE["loot_received"] = LOOT_PATH.exists()
-        scheduler_lock.release()
-
-
-def start_scheduler():
-    def scheduler_loop():
-        app.logger.info(
-            "Scheduler started; interval=%s seconds",
-            REBUILD_INTERVAL
-        )
-
+def _start_scheduler():
+    def loop():
+        log.info("Scheduler started interval_seconds=%s", REBUILD_INTERVAL)
         while True:
             time.sleep(REBUILD_INTERVAL)
             run_rebuild()
 
-    thread = threading.Thread(
-        target=scheduler_loop,
+    threading.Thread(
+        target=loop,
+        name="dependency-roulette-scheduler",
         daemon=True,
-        name="roulette-scheduler"
-    )
-    thread.start()
+    ).start()
 
 
-if os.environ.get("DISABLE_SCHEDULER") != "1":
-    start_scheduler()
+if os.environ.get("DISABLE_SCHEDULER") != "1" and Path("/opt/internal/rebuild.py").is_file():
+    _start_scheduler()
 
 
 if __name__ == "__main__":
-    app.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", "10000")),
-        threaded=True
-    )
-
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "5000")), threaded=True)
