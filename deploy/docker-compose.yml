@@ -1,0 +1,17 @@
+services:
+  dependency-roulette:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "5000:5000"
+    environment:
+      REBUILD_INTERVAL: "90"
+      REGISTRY_DIR: /var/lib/roulette/registry
+      LOOT_PATH: /var/lib/roulette/loot.json
+    volumes:
+      - roulette-state:/var/lib/roulette
+      - ../flag/flag.txt:/run/secrets/flag:ro
+    restart: unless-stopped
+volumes:
+  roulette-state:

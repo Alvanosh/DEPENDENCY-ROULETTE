@@ -1,0 +1,6 @@
+flag/flag.txt
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/

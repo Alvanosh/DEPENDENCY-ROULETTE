@@ -1,0 +1,19 @@
+name: Dependency Roulette
+category: Miscellaneous
+value: 1700
+type: standard
+state: visible
+description: |
+  A03:2025 — Software Supply Chain Failures
+
+  The NIGHTFALL bunker build pipeline trusts an internal-sounding dependency namespace.
+  Inspect the provided source and dependency manifest, stage a package artifact, and
+  recover the flag through the scheduled rebuild cycle.
+
+  Rebuild interval: every 90 seconds after service start. The front-end countdown
+  displays the next rebuild window.
+
+  Flag format: OXCODE{...}
+connection_info: "NIGHTFALL build service: http://HOST:5000"
+flags:
+  - OXCODE{d3p3nd3ncy_r0ul3tt3_5upply_ch41n_91f2}

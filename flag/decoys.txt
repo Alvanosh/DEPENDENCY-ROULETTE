@@ -1,0 +1,2 @@
+D3: OXCODE{p1ll0w_vuln3r4bl3_but_n0t_th3_p4th}
+D4: OXCODE{r3g1stry_4dm1n_1s_n0t_th3_fl4g}
