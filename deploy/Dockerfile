@@ -1,11 +1,11 @@
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PORT=10000 REBUILD_INTERVAL=90 \
-    REGISTRY_DIR=/var/data/roulette/registry \
-    LOOT_PATH=/var/data/roulette/loot.json \
-    ROULETTE_ROOT=/var/data/roulette \
+    REGISTRY_DIR=/tmp/roulette/registry \
+    LOOT_PATH=/tmp/roulette/loot.json \
+    ROULETTE_ROOT=/tmp/roulette \
     INTERNAL_FEED=/opt/internal-feed \
-    FLAG_PATH=/var/data/roulette/flag.txt \
+    FLAG_PATH=/tmp/roulette/flag.txt \
     MANIFEST_PATH=/srv/nightfall/requirements.txt
 WORKDIR /srv/nightfall
 RUN apt-get update && apt-get install -y --no-install-recommends gosu \
@@ -18,8 +18,8 @@ COPY rebuild/rebuild.py /opt/internal/rebuild.py
 COPY registry/internal /opt/internal-feed
 COPY deploy/start.sh /start.sh
 RUN useradd --system --uid 10001 nightfall \
- && mkdir -p /var/data/roulette/registry \
- && chown -R nightfall:nogroup /srv/nightfall /var/data/roulette /opt/internal-feed /opt/internal /start.sh \
+ && mkdir -p /tmp/roulette/registry \
+ && chown -R nightfall:nogroup /srv/nightfall /tmp/roulette /opt/internal-feed /opt/internal /start.sh \
  && chmod 0755 /start.sh
 EXPOSE 10000
 ENTRYPOINT ["/start.sh"]

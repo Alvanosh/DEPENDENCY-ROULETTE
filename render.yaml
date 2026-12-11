@@ -2,27 +2,23 @@ services:
   - type: web
     name: dependency-roulette
     runtime: docker
-    plan: starter
+    plan: free
     dockerfilePath: ./deploy/Dockerfile
     dockerContext: .
     healthCheckPath: /api/status
-    disk:
-      name: roulette-state
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: REBUILD_INTERVAL
         value: "90"
       - key: REGISTRY_DIR
-        value: /var/data/roulette/registry
+        value: /tmp/roulette/registry
       - key: LOOT_PATH
-        value: /var/data/roulette/loot.json
+        value: /tmp/roulette/loot.json
       - key: ROULETTE_ROOT
-        value: /var/data/roulette
+        value: /tmp/roulette
       - key: INTERNAL_FEED
         value: /opt/internal-feed
       - key: FLAG_PATH
-        value: /var/data/roulette/flag.txt
+        value: /tmp/roulette/flag.txt
       - key: MANIFEST_PATH
         value: /srv/nightfall/requirements.txt
       - key: FLAG_VALUE
