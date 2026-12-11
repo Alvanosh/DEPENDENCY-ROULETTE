@@ -4,10 +4,10 @@ from flask import Flask, request, jsonify, render_template, send_from_directory
 
 app = Flask(__name__, template_folder="app/templates", static_folder="app/static")
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024  # 1 MiB artifact cap
-REGISTRY_DIR = Path(os.environ.get("REGISTRY_DIR", "/var/lib/roulette/registry"))
+REGISTRY_DIR = Path(os.environ.get("REGISTRY_DIR", "/tmp/roulette/registry"))
 REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
 START_TIME = time.time()
-STATE = {"last_rebuild": None, "last_status": "WAITING FOR NEXT REBUILD", "loot_received": False}
+STATE = {"last_rebuild": None, "last_status": "WAITING FOR NEXT REBUILD", "last_error": None, "loot_received": False}
 UPLOAD_PACKAGE = "acme-internal-utils"
 
 @app.get("/")
@@ -23,7 +23,8 @@ def status():
         "next_rebuild_in": max(0, int(os.environ.get("REBUILD_INTERVAL", "90")) - int((time.time()-START_TIME) % int(os.environ.get("REBUILD_INTERVAL", "90")))),
         "last_rebuild": STATE["last_rebuild"],
         "last_status": STATE["last_status"],
-        "loot_received": STATE["loot_received"]
+        "last_error": STATE["last_error"],
+        "loot_received": Path(os.environ.get("LOOT_PATH", "/tmp/roulette/loot.json")).exists()
     })
 
 @app.post("/registry/upload")
@@ -51,13 +52,13 @@ def registry_upload():
 
 @app.get("/api/rebuild-result")
 def rebuild_result():
-    p = Path(os.environ.get("LOOT_PATH", "/var/lib/roulette/loot.json"))
+    p = Path(os.environ.get("LOOT_PATH", "/tmp/roulette/loot.json"))
     return jsonify(found=p.exists(), message="A sealed build artifact is available." if p.exists() else "No artifact recovered yet.")
 
 @app.get("/api/rebuild-artifact")
 def rebuild_artifact():
     # Artifact is readable only after the scheduled rebuild has executed the staged package.
-    p = Path(os.environ.get("LOOT_PATH", "/var/lib/roulette/loot.json"))
+    p = Path(os.environ.get("LOOT_PATH", "/tmp/roulette/loot.json"))
     if not p.exists():
         return jsonify(error="No sealed artifact has been produced by a rebuild yet."), 404
     try:
@@ -68,7 +69,7 @@ def rebuild_artifact():
 
 def _start_scheduler():
     def loop():
-        interval = int(os.environ.get("REBUILD_INTERVAL", "90"))
+        interval = max(30, int(os.environ.get("REBUILD_INTERVAL", "90")))
         while True:
             time.sleep(interval)
             try:
@@ -80,10 +81,21 @@ def _start_scheduler():
                 )
                 STATE["last_rebuild"] = int(time.time())
                 STATE["last_status"] = "COMPLETED" if result.returncode == 0 else "FAILED"
-            except Exception:
+                STATE["last_error"] = None if result.returncode == 0 else f"rebuild worker exited with code {result.returncode}"
+                # Do not print package stdout/stderr: an uploaded package is untrusted code
+                # and could accidentally disclose the challenge secret in service logs.
+                print(f"[scheduler] rebuild status={STATE['last_status']} code={result.returncode}", flush=True)
+            except subprocess.TimeoutExpired:
                 STATE["last_rebuild"] = int(time.time())
                 STATE["last_status"] = "FAILED"
-    threading.Thread(target=loop, daemon=True).start()
+                STATE["last_error"] = "rebuild worker timed out"
+                print("[scheduler] rebuild status=FAILED reason=timeout", flush=True)
+            except Exception as exc:
+                STATE["last_rebuild"] = int(time.time())
+                STATE["last_status"] = "FAILED"
+                STATE["last_error"] = type(exc).__name__
+                print(f"[scheduler] rebuild status=FAILED reason={type(exc).__name__}", flush=True)
+    threading.Thread(target=loop, name="dependency-roulette-scheduler", daemon=True).start()
 
 if os.environ.get("DISABLE_SCHEDULER") != "1":
     _start_scheduler()

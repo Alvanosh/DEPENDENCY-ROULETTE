@@ -3,10 +3,10 @@
 import json, os, re, shutil, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 
-ROOT=Path(os.environ.get("ROULETTE_ROOT", "/var/lib/roulette"))
+ROOT=Path(os.environ.get("ROULETTE_ROOT", "/tmp/roulette"))
 STAGING=Path(os.environ.get("REGISTRY_DIR", str(ROOT/"registry")))
 INTERNAL=Path(os.environ.get("INTERNAL_FEED", "/opt/internal-feed"))
-FLAG=Path(os.environ.get("FLAG_PATH", "/run/secrets/flag"))
+FLAG=Path(os.environ.get("FLAG_PATH", str(ROOT/"flag.txt")))
 STATE=ROOT/"rebuild-state.json"
 MANIFEST=Path(os.environ.get("MANIFEST_PATH", "/srv/nightfall/requirements.txt"))
 NAME="acme-internal-utils"
@@ -14,13 +14,15 @@ MIN_VERSION=(1,4,2)
 
 def read_dependency():
     global NAME, MIN_VERSION
-    if MANIFEST.exists():
-        for line in MANIFEST.read_text().splitlines():
-            line=line.split("#",1)[0].strip()
-            m=re.match(r"^([A-Za-z0-9_.-]+)\s*>=\s*([0-9.]+)$",line)
-            if m and m.group(1)==NAME:
-                MIN_VERSION=version_tuple(m.group(2))
-                return
+    if not MANIFEST.is_file():
+        raise RuntimeError("dependency manifest is missing")
+    for line in MANIFEST.read_text().splitlines():
+        line=line.split("#",1)[0].strip()
+        m=re.match(r"^([A-Za-z0-9_.-]+)\s*>=\s*([0-9.]+)$",line)
+        if m and m.group(1)==NAME:
+            MIN_VERSION=version_tuple(m.group(2))
+            return
+    raise RuntimeError(f"required dependency {NAME} is not declared in manifest")
 
 def version_tuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
@@ -48,6 +50,10 @@ def candidates():
 
 def main():
     ROOT.mkdir(parents=True,exist_ok=True)
+    read_dependency()
+    if not FLAG.is_file():
+        raise RuntimeError("challenge secret file is missing")
+    STAGING.mkdir(parents=True, exist_ok=True)
     options=candidates()
     if not options: raise RuntimeError("no package candidate")
     _,source,archive,version=options[-1]

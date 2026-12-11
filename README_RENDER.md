@@ -1,15 +1,11 @@
-# Dependency Roulette — Render-ready package
+# Render Free — Dependency Roulette
 
-This repository is prepared for Render Blueprint deployment.
+This project is configured for a Render Free Docker web service. It uses `/tmp/roulette` and does not require a persistent disk.
 
-**Use a paid Starter web service with a 1 GB persistent disk.** Render Free web services do not support persistent disks and their local filesystem is ephemeral, so this challenge's staging feed and recovered artifact would be lost on restart.
+- Set `FLAG_VALUE` as a secret in the Render dashboard.
+- Keep one instance and one Gunicorn worker; the scheduler runs inside the web process.
+- The rebuild cadence is 90 seconds while the service is awake.
+- Free services may sleep after inactivity. The scheduler pauses while asleep, restarts its countdown on wake, and temporary files may be lost on restart/redeploy.
+- The organizer repository must remain private because it contains the hidden worker and organizer-only flag.
 
-1. Push the contents of this directory to a private GitHub repository.
-2. In Render, select New → Blueprint and connect the repository.
-3. Apply `render.yaml`.
-4. Set `FLAG_VALUE` to the genuine flag when prompted.
-5. Wait for deploy; open the service URL and verify `/api/status`.
-
-Read `RENDER_DEPLOY.md` for the full procedure and operational warnings.
-
-This intentionally vulnerable CTF service executes submitted package installation code during rebuild. It is not a production service. Keep it private to the event, use no unrelated secrets, and delete it after the event.
+See `RENDER_DEPLOY.md` for deployment and verification instructions.

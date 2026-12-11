@@ -4,14 +4,23 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     ports:
-      - "5000:5000"
+      - "5000:10000"
     environment:
+      PORT: "10000"
       REBUILD_INTERVAL: "90"
+      ROULETTE_ROOT: /var/lib/roulette
       REGISTRY_DIR: /var/lib/roulette/registry
       LOOT_PATH: /var/lib/roulette/loot.json
+      FLAG_PATH: /run/secrets/challenge_flag
+      INTERNAL_FEED: /opt/internal-feed
+      MANIFEST_PATH: /srv/nightfall/requirements.txt
     volumes:
       - roulette-state:/var/lib/roulette
-      - ../flag/flag.txt:/run/secrets/flag:ro
+    secrets:
+      - challenge_flag
     restart: unless-stopped
 volumes:
   roulette-state:
+secrets:
+  challenge_flag:
+    file: ../flag/flag.txt

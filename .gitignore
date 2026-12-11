@@ -1,6 +1,8 @@
+# Never commit real challenge secrets or generated local state.
 flag/flag.txt
-__pycache__/
-*.pyc
 .env
-.venv/
-venv/
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+walkthrough/dependency-confusion-payload.zip
